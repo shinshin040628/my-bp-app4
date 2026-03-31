@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>血压管理助手</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <style>
+        :root { --primary: #007AFF; --bg: #F2F2F7; }
+        body { font-family: -apple-system, sans-serif; background: var(--bg); margin: 0; padding-bottom: 80px; }
+        .header { background: var(--primary); color: white; padding: 20px; text-align: center; }
+        .page { padding: 15px; display: none; }
+        .active { display: block; }
+        .card { background: white; border-radius: 15px; padding: 20px; margin-bottom: 15px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        .nav-bar { position: fixed; bottom: 0; width: 100%; background: white; display: flex; border-top: 1px solid #ddd; height: 65px; align-items: center; z-index: 100; }
+        .nav-item { flex: 1; text-align: center; font-size: 12px; color: #8E8E93; cursor: pointer; }
+        .nav-item.active-nav { color: var(--primary); font-weight: bold; }
+        .list-item { display: flex; align-items: flex-start; margin-bottom: 15px; }
+        .dot { width: 10px; height: 10px; background: var(--primary); border-radius: 50%; margin-top: 5px; margin-right: 10px; }
+    </style>
+</head>
+<body>
+    <div class="header"><h3>血压管理智能助手</h3></div>
+
+    <div id="overview" class="page active">
+        <div class="card">
+            <b style="color:var(--primary); display:block; margin-bottom:15px;">📊 录入新数据</b>
+            <select id="period" style="width:100%; margin-bottom:15px; padding:10px; border-radius:8px; border:1px solid #ddd;">
+                <option value="早上">🌅 早上 (起床后)</option>
+                <option value="中午">☀️ 中午 (午餐前后)</option>
+                <option value="晚上">🌙 晚上 (睡觉前)</option>
+            </select>
+            <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                <input type="number" id="sys" placeholder="收缩压" style="flex:1; padding:10px; border:1px solid #ddd; border-radius:8px;"> 
+                <input type="number" id="dia" placeholder="舒张压" style="flex:1; padding:10px; border:1px solid #ddd; border-radius:8px;">
+            </div>
+            <button onclick="submitData()" style="width:100%; padding:12px; background:var(--primary); color:white; border:none; border-radius:8px; font-weight:bold;">记录并分析</button>
+        </div>
+    </div>
+
+    <div id="trend" class="page">
+        <div class="card">
+            <div id="chart" style="width: 100%; height: 400px;"></div>
+        </div>
+    </div>
+
+    <div id="analysis" class="page">
+        <div class="card">
+            <b style="color:var(--primary)">【整体情况】</b>
+            <p id="overallText">暂无分析数据</p>
+        </div>
+        <div class="card">
+            <b style="color:var(--primary)">【规律分析】</b>
+            <p id="timeRuleText">等待录入数据...</p>
+        </div>
+    </div>
+
+    <div id="suggest" class="page">
+        <div class="card">
+            <b style="color:var(--primary)">💡 智能建议</b>
+            <div id="suggestList" style="margin-top:15px;"></div>
+        </div>
+    </div>
+
+    <div class="nav-bar">
+        <div class="nav-item active-nav" onclick="switchTab('overview', this)">概览</div>
+        <div class="nav-item" onclick="switchTab('trend', this)">趋势</div>
+        <div class="nav-item" onclick="switchTab('analysis', this)">分析</div>
+        <div class="nav-item" onclick="switchTab('suggest', this)">建议</div>
+    </div>
+
+    <script>
+        let historyData = { sbp: [], dbp: [], dates: [] };
+
+        function switchTab(pageId, el) {
+            // 隐藏所有页
+            document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+            // 显示目标页
+            const target = document.getElementById(pageId);
+            if(target) target.classList.add('active');
+            
+            // 切换导航高亮
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active-nav'));
+            if(el) el.classList.add('active-nav');
+            
+            // 如果是趋势页，延迟加载图表
+            if(pageId === 'trend') {
+                setTimeout(() => { initChart(); }, 200);
+            }
+        }
+
+        async function submitData() {
+            const s = document.getElementById('sys').value;
+            const d = document.getElementById('dia').value;
+            const p = document.getElementById('period').value;
+            if(!s || !d) return alert("请输入血压");
+
+            try {
+                // 请确保此处的 URL 是你最新的 cpolar 地址
+                const res = await fetch('https://7a1f7a22.r21.cpolar.top/analyze', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({systolic: parseInt(s), diastolic: parseInt(d), symptoms: "无", period: p})
+                });
+
+                if(!res.ok) throw new Error("后端响应错误");
+                const data = await res.json();
+                const ai = data.data; 
+
+                // 更新文本
+                document.getElementById('overallText').innerText = ai.overall || "分析完成";
+                document.getElementById('timeRuleText').innerText = ai.analysis?.time_rule || "暂无详细规律";
+                document.getElementById('suggestList').innerHTML = (ai.suggestions || []).map(item => 
+                    `<div class="list-item"><div class="dot"></div><div>${item}</div></div>`).join('');
+                
+                // 更新图表数据 (修复重复 push 的问题)
+                const now = new Date();
+                const timeLabel = `${now.getMonth() + 1}/${now.getDate()} ${p}`; 
+                historyData.sbp.push(parseInt(s));
+                historyData.dbp.push(parseInt(d));
+                historyData.dates.push(timeLabel);
+                
+                alert("AI 分析完成，请切换标签查看报告！");
+            } catch (e) { 
+                console.error(e);
+                alert("连接失败：请确认 cpolar 网址是否正确，且后端 main.py 已经添加了 period 字段并重启。"); 
+            }
+        }
+
+        function initChart() {
+            const chartDom = document.getElementById('chart');
+            if(!chartDom) return;
+            const chart = echarts.init(chartDom);
+            chart.setOption({
+                grid: { left: '3%', right: '4%', bottom: '10%', containLabel: true },
+                tooltip: { trigger: 'axis' },
+                xAxis: { 
+                    type: 'category', 
+                    data: historyData.dates,
+                    axisLabel: { interval: 0, rotate: 30 }
+                },
+                yAxis: { type: 'value', min: 40, max: 180 },
+                series: [
+                    { name: '收缩压', data: historyData.sbp, type: 'line', smooth: true, color: '#FF4D4F', showSymbol: true },
+                    { name: '舒张压', data: historyData.dbp, type: 'line', smooth: true, color: '#007AFF', showSymbol: true }
+                ]
+            });
+            window.onresize = function() { chart.resize(); };
+        }
+    </script>
+</body>
+</html>
